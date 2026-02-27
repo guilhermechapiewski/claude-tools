@@ -1,0 +1,8 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Google OAuth credentials (never commit these)
+mcp-servers/google-services/credentials/client_secret.json
+mcp-servers/google-services/credentials/token.json
