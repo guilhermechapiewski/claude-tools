@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Google Calendar MCP Server using FastMCP.
+Google Services MCP Server using FastMCP.
 
 This server is spawned by Claude Code as a subprocess (stdio transport).
-It authenticates with Google Calendar via stored OAuth tokens and exposes
-7 tools for calendar management.
+It authenticates with Google APIs via stored OAuth tokens and exposes
+tools for Calendar (7), Gmail (5), Drive (1), Docs (3), and Sheets (5).
 
 Never run this script directly - Claude Code manages its lifecycle.
 To test manually: ~/.claude/google-services/.venv/bin/python ~/.claude/google-services/server.py
@@ -26,8 +26,11 @@ TOKEN_PATH = BASE_DIR / "credentials" / "token.json"
 CLIENT_SECRET_PATH = BASE_DIR / "credentials" / "client_secret.json"
 SCOPES = [
     "https://www.googleapis.com/auth/calendar",
-    "https://www.googleapis.com/auth/gmail.readonly",  # read + search
-    "https://www.googleapis.com/auth/gmail.send",       # send only, no delete
+    "https://www.googleapis.com/auth/gmail.readonly",       # read + search
+    "https://www.googleapis.com/auth/gmail.send",           # send only, no delete
+    "https://www.googleapis.com/auth/documents",            # Docs read/write
+    "https://www.googleapis.com/auth/spreadsheets",         # Sheets read/write
+    "https://www.googleapis.com/auth/drive.metadata.readonly",  # search/list files by name
 ]
 
 
@@ -101,6 +104,30 @@ def _get_gmail_service():
     return build("gmail", "v1", credentials=creds)
 
 
+def _get_docs_service():
+    """Build and return an authenticated Google Docs API service object."""
+    from googleapiclient.discovery import build
+
+    creds = _load_credentials()
+    return build("docs", "v1", credentials=creds)
+
+
+def _get_sheets_service():
+    """Build and return an authenticated Google Sheets API service object."""
+    from googleapiclient.discovery import build
+
+    creds = _load_credentials()
+    return build("sheets", "v4", credentials=creds)
+
+
+def _get_drive_service():
+    """Build and return an authenticated Google Drive API service object."""
+    from googleapiclient.discovery import build
+
+    creds = _load_credentials()
+    return build("drive", "v3", credentials=creds)
+
+
 def _decode_email_body(payload: dict) -> str:
     """
     Recursively decode an email body from a Gmail API message payload.
@@ -159,6 +186,44 @@ def _simplify_email(msg: dict) -> dict:
     }
 
 
+def _extract_document_text(doc: dict, max_chars: int = 100_000) -> str:
+    """
+    Walk a Google Docs API document body to extract plain text.
+
+    The structure is: body → content[] → paragraph → elements[] →
+    textRun → content. Truncates at max_chars.
+    """
+    text_parts: list[str] = []
+    total = 0
+    for element in doc.get("body", {}).get("content", []):
+        for para_element in element.get("paragraph", {}).get("elements", []):
+            text_run = para_element.get("textRun")
+            if text_run:
+                content = text_run.get("content", "")
+                if total + len(content) > max_chars:
+                    text_parts.append(content[: max_chars - total])
+                    return "".join(text_parts)
+                text_parts.append(content)
+                total += len(content)
+    return "".join(text_parts)
+
+
+def _simplify_drive_file(file: dict) -> dict:
+    """Normalize a Drive file resource to a clean, readable dict."""
+    return {
+        "id": file.get("id"),
+        "name": file.get("name"),
+        "mimeType": file.get("mimeType"),
+        "webViewLink": file.get("webViewLink"),
+        "createdTime": file.get("createdTime"),
+        "modifiedTime": file.get("modifiedTime"),
+        "owners": [
+            o.get("emailAddress", o.get("displayName", ""))
+            for o in file.get("owners", [])
+        ],
+    }
+
+
 # ---------------------------------------------------------------------------
 # FastMCP server definition
 # ---------------------------------------------------------------------------
@@ -168,12 +233,14 @@ from mcp.server.fastmcp import FastMCP
 mcp = FastMCP(
     name="google-services",
     instructions=(
-        "Google Calendar and Gmail integration. Use these tools to read and manage "
-        "the user's Google Calendar events and Gmail. Always confirm destructive "
+        "Google Calendar, Gmail, Google Docs, and Google Sheets integration. "
+        "Use these tools to read and manage the user's Google Calendar events, "
+        "Gmail, Google Docs, and Google Sheets. Always confirm destructive "
         "actions (delete/update on calendar) with the user before proceeding. "
         "When creating events, ask for any missing required information rather than "
         "making assumptions about dates and times. Never send or delete email without "
-        "explicit user confirmation."
+        "explicit user confirmation. For Docs and Sheets, confirm before creating new "
+        "documents or overwriting existing data."
     ),
 )
 
@@ -799,6 +866,387 @@ def reply_to_email(message_id: str, body: str) -> str:
             "threadId": sent.get("threadId"),
             "subject": subject,
             "to": reply_to_addr,
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: search_drive_files
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def search_drive_files(
+    query: str,
+    file_type: Optional[str] = None,
+    max_results: int = 20,
+) -> str:
+    """
+    Search Google Drive files by name. Optionally filter by file type.
+
+    Args:
+        query: Search string to match against file names.
+        file_type: Optional filter — "document" for Google Docs,
+                   "spreadsheet" for Google Sheets. Omit for both.
+        max_results: Maximum number of results to return (default 20).
+
+    Returns a JSON array of matching files with id, name, mimeType,
+    webViewLink, createdTime, modifiedTime, and owners.
+    """
+    service = _get_drive_service()
+
+    mime_filter = ""
+    if file_type == "document":
+        mime_filter = " and mimeType = 'application/vnd.google-apps.document'"
+    elif file_type == "spreadsheet":
+        mime_filter = " and mimeType = 'application/vnd.google-apps.spreadsheet'"
+
+    escaped = query.replace("\\", "\\\\").replace("'", "\\'")
+    q = f"name contains '{escaped}'{mime_filter} and trashed = false"
+
+    result = (
+        service.files()
+        .list(
+            q=q,
+            pageSize=min(max_results, 100),
+            fields="files(id,name,mimeType,webViewLink,createdTime,modifiedTime,owners)",
+            orderBy="modifiedTime desc",
+        )
+        .execute()
+    )
+    files = result.get("files", [])
+    return json.dumps([_simplify_drive_file(f) for f in files], indent=2)
+
+
+# ---------------------------------------------------------------------------
+# Tool: get_document
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def get_document(document_id: str) -> str:
+    """
+    Read a Google Doc's content as plain text.
+
+    Args:
+        document_id: The document ID (from search_drive_files or the URL).
+
+    Returns a JSON object with id, title, body (plain text, truncated
+    at 100K characters), and revisionId.
+    """
+    service = _get_docs_service()
+    doc = service.documents().get(documentId=document_id).execute()
+
+    return json.dumps(
+        {
+            "id": doc.get("documentId"),
+            "title": doc.get("title"),
+            "body": _extract_document_text(doc),
+            "revisionId": doc.get("revisionId"),
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: create_document
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def create_document(title: str, body: Optional[str] = None) -> str:
+    """
+    Create a new Google Doc.
+
+    Args:
+        title: Document title.
+        body: Optional initial text content to insert into the document.
+
+    Returns a JSON object with the new document's id, title, and webViewLink.
+    """
+    service = _get_docs_service()
+
+    doc = service.documents().create(body={"title": title}).execute()
+    doc_id = doc.get("documentId")
+
+    if body:
+        service.documents().batchUpdate(
+            documentId=doc_id,
+            body={
+                "requests": [
+                    {"insertText": {"location": {"index": 1}, "text": body}}
+                ]
+            },
+        ).execute()
+
+    return json.dumps(
+        {
+            "id": doc_id,
+            "title": doc.get("title"),
+            "webViewLink": f"https://docs.google.com/document/d/{doc_id}/edit",
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: append_to_document
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def append_to_document(document_id: str, text: str) -> str:
+    """
+    Append text to the end of an existing Google Doc.
+
+    Args:
+        document_id: The document ID.
+        text: Text to append at the end of the document.
+
+    Returns a JSON object confirming the append with the document id and title.
+    """
+    service = _get_docs_service()
+
+    # Fetch the document to find the end index
+    doc = service.documents().get(documentId=document_id).execute()
+    body_content = doc.get("body", {}).get("content", [])
+
+    # The end index of the last structural element is where we insert
+    end_index = 1
+    if body_content:
+        last_element = body_content[-1]
+        end_index = last_element.get("endIndex", 1) - 1  # insert before final newline
+
+    if end_index < 1:
+        end_index = 1
+
+    service.documents().batchUpdate(
+        documentId=document_id,
+        body={
+            "requests": [
+                {"insertText": {"location": {"index": end_index}, "text": text}}
+            ]
+        },
+    ).execute()
+
+    return json.dumps(
+        {
+            "status": "appended",
+            "id": doc.get("documentId"),
+            "title": doc.get("title"),
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: get_spreadsheet
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def get_spreadsheet(spreadsheet_id: str) -> str:
+    """
+    Get metadata about a Google Spreadsheet including its sheets.
+
+    Args:
+        spreadsheet_id: The spreadsheet ID (from search_drive_files or the URL).
+
+    Returns a JSON object with title, locale, and an array of sheets
+    with name, sheetId, and row/column counts.
+    """
+    service = _get_sheets_service()
+    ss = service.spreadsheets().get(spreadsheetId=spreadsheet_id).execute()
+
+    sheets = []
+    for sheet in ss.get("sheets", []):
+        props = sheet.get("properties", {})
+        grid = props.get("gridProperties", {})
+        sheets.append({
+            "sheetId": props.get("sheetId"),
+            "name": props.get("title"),
+            "rowCount": grid.get("rowCount"),
+            "columnCount": grid.get("columnCount"),
+        })
+
+    return json.dumps(
+        {
+            "id": ss.get("spreadsheetId"),
+            "title": ss.get("properties", {}).get("title"),
+            "locale": ss.get("properties", {}).get("locale"),
+            "webViewLink": ss.get("spreadsheetUrl"),
+            "sheets": sheets,
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: read_sheet_values
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def read_sheet_values(spreadsheet_id: str, range: str) -> str:
+    """
+    Read values from a Google Spreadsheet range.
+
+    Args:
+        spreadsheet_id: The spreadsheet ID.
+        range: A1 notation range, e.g. 'Sheet1!A1:D10' or 'Sheet1'.
+
+    Returns a JSON object with the range and a 2D array of values.
+    """
+    service = _get_sheets_service()
+    result = (
+        service.spreadsheets()
+        .values()
+        .get(spreadsheetId=spreadsheet_id, range=range)
+        .execute()
+    )
+    return json.dumps(
+        {
+            "range": result.get("range"),
+            "values": result.get("values", []),
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: create_spreadsheet
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def create_spreadsheet(
+    title: str,
+    sheet_data: Optional[list[list[str]]] = None,
+    sheet_name: str = "Sheet1",
+) -> str:
+    """
+    Create a new Google Spreadsheet with optional initial data.
+
+    Args:
+        title: Spreadsheet title.
+        sheet_data: Optional 2D array of initial data (rows of values).
+                    Numbers, dates, and formulas are parsed automatically.
+        sheet_name: Name for the first sheet (default 'Sheet1').
+
+    Returns a JSON object with the new spreadsheet's id, title, and webViewLink.
+    """
+    service = _get_sheets_service()
+
+    body: dict[str, Any] = {
+        "properties": {"title": title},
+        "sheets": [{"properties": {"title": sheet_name}}],
+    }
+    ss = service.spreadsheets().create(body=body).execute()
+    ss_id = ss.get("spreadsheetId")
+
+    if sheet_data:
+        service.spreadsheets().values().update(
+            spreadsheetId=ss_id,
+            range=f"{sheet_name}!A1",
+            valueInputOption="USER_ENTERED",
+            body={"values": sheet_data},
+        ).execute()
+
+    return json.dumps(
+        {
+            "id": ss_id,
+            "title": ss.get("properties", {}).get("title"),
+            "webViewLink": ss.get("spreadsheetUrl"),
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: update_sheet_values
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def update_sheet_values(
+    spreadsheet_id: str,
+    range: str,
+    values: list[list[str]],
+    value_input_option: str = "USER_ENTERED",
+) -> str:
+    """
+    Write values to a range in a Google Spreadsheet (overwrites existing data).
+
+    Args:
+        spreadsheet_id: The spreadsheet ID.
+        range: A1 notation range, e.g. 'Sheet1!A1:D10'.
+        values: 2D array of values to write (rows of values).
+        value_input_option: How to interpret input — 'USER_ENTERED' (default,
+                            parses numbers/dates/formulas) or 'RAW'.
+
+    Returns a JSON object with the updated range and cell counts.
+    """
+    service = _get_sheets_service()
+    result = (
+        service.spreadsheets()
+        .values()
+        .update(
+            spreadsheetId=spreadsheet_id,
+            range=range,
+            valueInputOption=value_input_option,
+            body={"values": values},
+        )
+        .execute()
+    )
+    return json.dumps(
+        {
+            "updatedRange": result.get("updatedRange"),
+            "updatedRows": result.get("updatedRows"),
+            "updatedColumns": result.get("updatedColumns"),
+            "updatedCells": result.get("updatedCells"),
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: append_sheet_rows
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def append_sheet_rows(
+    spreadsheet_id: str,
+    range: str,
+    rows: list[list[str]],
+    value_input_option: str = "USER_ENTERED",
+) -> str:
+    """
+    Append rows after the last row with data in a Google Spreadsheet.
+
+    Args:
+        spreadsheet_id: The spreadsheet ID.
+        range: A1 notation range indicating the table to append to,
+               e.g. 'Sheet1!A:D' or 'Sheet1'.
+        rows: 2D array of rows to append.
+        value_input_option: How to interpret input — 'USER_ENTERED' (default)
+                            or 'RAW'.
+
+    Returns a JSON object with the updated range and cell counts.
+    """
+    service = _get_sheets_service()
+    result = (
+        service.spreadsheets()
+        .values()
+        .append(
+            spreadsheetId=spreadsheet_id,
+            range=range,
+            valueInputOption=value_input_option,
+            insertDataOption="INSERT_ROWS",
+            body={"values": rows},
+        )
+        .execute()
+    )
+    updates = result.get("updates", {})
+    return json.dumps(
+        {
+            "tableRange": result.get("tableRange"),
+            "updatedRange": updates.get("updatedRange"),
+            "updatedRows": updates.get("updatedRows"),
+            "updatedColumns": updates.get("updatedColumns"),
+            "updatedCells": updates.get("updatedCells"),
         },
         indent=2,
     )

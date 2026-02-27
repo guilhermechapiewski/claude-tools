@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-One-time OAuth 2.0 setup for Google Calendar MCP server.
+One-time OAuth 2.0 setup for Google Services MCP server.
 
-Run this script once to authorize access to Google Calendar:
+Run this script once to authorize access to Google Calendar, Gmail,
+Google Docs, Google Sheets, and Google Drive:
     ~/.claude/google-services/.venv/bin/python ~/.claude/google-services/setup.py
 
 After successful authorization, token.json is written to:
@@ -23,11 +24,14 @@ CREDENTIALS_DIR = BASE_DIR / "credentials"
 CLIENT_SECRET_PATH = CREDENTIALS_DIR / "client_secret.json"
 TOKEN_PATH = CREDENTIALS_DIR / "token.json"
 
-# Full calendar read+write scope + Gmail read and send (no delete)
+# Full calendar read+write, Gmail read+send, Docs, Sheets, Drive metadata
 SCOPES = [
     "https://www.googleapis.com/auth/calendar",
-    "https://www.googleapis.com/auth/gmail.readonly",  # read + search
-    "https://www.googleapis.com/auth/gmail.send",       # send only, no delete
+    "https://www.googleapis.com/auth/gmail.readonly",       # read + search
+    "https://www.googleapis.com/auth/gmail.send",           # send only, no delete
+    "https://www.googleapis.com/auth/documents",            # Docs read/write
+    "https://www.googleapis.com/auth/spreadsheets",         # Sheets read/write
+    "https://www.googleapis.com/auth/drive.metadata.readonly",  # search/list files by name
 ]
 
 
@@ -57,9 +61,9 @@ def main() -> None:
         print("Run the bootstrap commands to set up the virtual environment first.")
         sys.exit(1)
 
-    print("Starting Google Calendar OAuth authorization...")
+    print("Starting Google Services OAuth authorization...")
     print()
-    print("A browser window will open. Sign in and grant access to Google Calendar.")
+    print("A browser window will open. Sign in and grant access to Google services.")
     print()
 
     flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET_PATH), SCOPES)
@@ -101,8 +105,8 @@ def main() -> None:
     print(f"Authorization successful! Token saved to:")
     print(f"  {TOKEN_PATH}")
     print()
-    print("You can now use the /google-calendar and /gmail commands in Claude Code.")
-    print("Restart Claude Code first to load the MCP server.")
+    print("You can now use /google-calendar, /gmail, /google-docs, and /google-sheets")
+    print("commands in Claude Code. Restart Claude Code first to load the MCP server.")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,9 @@ Personal Claude Code skills and MCP servers.
 |------|-----------|
 | `commands/google-calendar.md` | `/google-calendar` skill — manage Google Calendar |
 | `commands/gmail.md` | `/gmail` skill — read and send Gmail |
-| `mcp-servers/google-services/server.py` | MCP server exposing Google Calendar and Gmail tools |
+| `commands/google-docs.md` | `/google-docs` skill — read, create, and append to Google Docs |
+| `commands/google-sheets.md` | `/google-sheets` skill — read, create, and update Google Sheets |
+| `mcp-servers/google-services/server.py` | MCP server exposing 21 tools across Calendar, Gmail, Drive, Docs, and Sheets |
 | `mcp-servers/google-services/setup.py` | OAuth setup script (run once per machine) |
 
 ## Setup on a new machine
@@ -41,7 +43,12 @@ This will:
 ### 3. Set up Google credentials
 
 1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a project and enable the **Google Calendar API** and **Gmail API**
+2. Create a project and enable the following APIs:
+   - **Google Calendar API**
+   - **Gmail API**
+   - **Google Docs API**
+   - **Google Sheets API**
+   - **Google Drive API**
 3. Create an **OAuth 2.0 Desktop** client credential
 4. Download `client_secret.json` and place it at:
    ```
@@ -60,6 +67,8 @@ The MCP server is picked up on startup.
 
 - `/google-calendar` — view, create, update, and delete calendar events
 - `/gmail` — search, read, and send email
+- `/google-docs` — search, read, create, and append to Google Docs
+- `/google-sheets` — search, read, create, update, and append to Google Sheets
 
 ## What is NOT in this repo
 
