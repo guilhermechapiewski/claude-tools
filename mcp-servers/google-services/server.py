@@ -30,7 +30,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.send",           # send only, no delete
     "https://www.googleapis.com/auth/documents",            # Docs read/write
     "https://www.googleapis.com/auth/spreadsheets",         # Sheets read/write
-    "https://www.googleapis.com/auth/drive.metadata.readonly",  # search/list files by name
+    "https://www.googleapis.com/auth/drive.file",  # search/list + rename files created by app
 ]
 
 
@@ -1031,6 +1031,38 @@ def append_to_document(document_id: str, text: str) -> str:
             "status": "appended",
             "id": doc.get("documentId"),
             "title": doc.get("title"),
+        },
+        indent=2,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tool: rename_document
+# ---------------------------------------------------------------------------
+
+@mcp.tool()
+def rename_document(document_id: str, new_title: str) -> str:
+    """
+    Rename an existing Google Doc.
+
+    Args:
+        document_id: The document ID.
+        new_title: The new title for the document.
+
+    Returns a JSON object confirming the rename with the document id and new title.
+    """
+    drive_service = _get_drive_service()
+    updated = drive_service.files().update(
+        fileId=document_id,
+        body={"name": new_title},
+        fields="id,name",
+    ).execute()
+
+    return json.dumps(
+        {
+            "status": "renamed",
+            "id": updated.get("id"),
+            "title": updated.get("name"),
         },
         indent=2,
     )

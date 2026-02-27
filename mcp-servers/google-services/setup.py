@@ -31,7 +31,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.send",           # send only, no delete
     "https://www.googleapis.com/auth/documents",            # Docs read/write
     "https://www.googleapis.com/auth/spreadsheets",         # Sheets read/write
-    "https://www.googleapis.com/auth/drive.metadata.readonly",  # search/list files by name
+    "https://www.googleapis.com/auth/drive.file",  # search/list + rename files created by app
 ]
 
 

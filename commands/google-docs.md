@@ -1,6 +1,6 @@
 ---
-description: Read, create, and append to Google Docs
-allowed-tools: mcp__google-services__search_drive_files, mcp__google-services__get_document, mcp__google-services__create_document, mcp__google-services__append_to_document
+description: Read, create, rename, and append to Google Docs
+allowed-tools: mcp__google-services__search_drive_files, mcp__google-services__get_document, mcp__google-services__create_document, mcp__google-services__append_to_document, mcp__google-services__rename_document
 ---
 
 # Google Docs Assistant
@@ -14,6 +14,7 @@ with any document-related request.
 - **get_document** - Read the plain-text content of a document by its ID
 - **create_document** - Create a new Google Doc with optional initial content
 - **append_to_document** - Append text to the end of an existing document
+- **rename_document** - Rename an existing document
 
 ## Behavior Guidelines
 
@@ -33,7 +34,10 @@ with any document-related request.
    before calling `append_to_document`. This adds text at the end of the
    document — it cannot insert at arbitrary positions.
 
-5. **What this skill cannot do**:
+5. **Renaming documents**: Use `rename_document` to change a document's title.
+   Confirm the new title with the user before calling.
+
+6. **What this skill cannot do**:
    - **Delete documents** — not supported by design.
    - **Format text** (bold, headings, etc.) — only plain text insertion is available.
    - **Edit at specific positions** — only append is supported to avoid fragile
