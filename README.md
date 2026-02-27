@@ -22,13 +22,14 @@ Personal Claude Code skills and MCP servers.
 ### 1. Clone the repo
 
 ```bash
-git clone <your-repo-url> ~/Documents/Projects/claude-tools
+git clone <your-repo-url>
+cd claude-tools
 ```
 
 ### 2. Run the installer
 
 ```bash
-~/Documents/Projects/claude-tools/install.sh
+./install.sh
 ```
 
 This will:
@@ -44,12 +45,11 @@ This will:
 3. Create an **OAuth 2.0 Desktop** client credential
 4. Download `client_secret.json` and place it at:
    ```
-   ~/Documents/Projects/claude-tools/mcp-servers/google-services/credentials/client_secret.json
+   mcp-servers/google-services/credentials/client_secret.json
    ```
 5. Run the OAuth setup (opens a browser for authorization):
    ```bash
-   ~/Documents/Projects/claude-tools/mcp-servers/google-services/.venv/bin/python \
-     ~/Documents/Projects/claude-tools/mcp-servers/google-services/setup.py
+   mcp-servers/google-services/.venv/bin/python mcp-servers/google-services/setup.py
    ```
 
 ### 4. Restart Claude Code
